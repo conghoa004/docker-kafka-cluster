@@ -1,0 +1,50 @@
+services:
+  kafka-controller:
+    image: apache/kafka:${KAFKA_VERSION:-4.4.0}
+    container_name: kafka-controller-${KAFKA_NODE_ID:-1}
+    hostname: kafka-controller-${KAFKA_NODE_ID:-1}
+    restart: unless-stopped
+
+    environment:
+      # --- Identity & KRaft Controller role ---
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:?KAFKA_CLUSTER_ID is required}
+      KAFKA_NODE_ID: ${KAFKA_NODE_ID:?KAFKA_NODE_ID is required}
+      KAFKA_PROCESS_ROLES: controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: ${KAFKA_CONTROLLER_QUORUM_VOTERS:?KAFKA_CONTROLLER_QUORUM_VOTERS is required}
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+
+      # --- Controller Listener (dedicated port, LAN static IP) ---
+      KAFKA_LISTENERS: CONTROLLER://0.0.0.0:${CONTROLLER_PORT:-9093}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT
+
+      # --- Metadata Storage & JVM ---
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: ${KAFKA_HEAP_OPTS:--Xms512m -Xmx1g}
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+
+    ports:
+      - "${CONTROLLER_PORT:-9093}:${CONTROLLER_PORT:-9093}"
+
+    volumes:
+      - ${KAFKA_DATA_VOLUME:-kafka_controller_data}:/var/lib/kafka/data
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - /opt/kafka/bin/kafka-metadata-quorum.sh --bootstrap-controller 127.0.0.1:${CONTROLLER_PORT:-9093} describe --status > /dev/null 2>&1
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+    stop_grace_period: 1m
+
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
+
+volumes:
+  kafka_controller_data:
+    name: kafka_controller_data_${KAFKA_NODE_ID:-1}
