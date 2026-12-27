@@ -9,30 +9,59 @@ Mỗi thư mục (`controller/`, `broker/`, `ui/`) đều **tự chứa (self-co
 ## 1. Kiến trúc & Quy ước Node ID
 
 ```mermaid
+%%{init: {'flowchart': {'curve': 'basis', 'nodeSpacing': 40, 'rankSpacing': 55}}}%%
 flowchart TB
-  subgraph CTRL["Tầng điều phối — Dedicated Controllers (3 máy, số lẻ)"]
-    C1["Controller 1 (ID: 1)<br/>192.168.1.11:9093"]
-    C2["Controller 2 (ID: 2)<br/>192.168.1.12:9093"]
-    C3["Controller 3 (ID: 3)<br/>192.168.1.13:9093"]
-    C1 <--> C2
-    C2 <--> C3
-    C1 <--> C3
+  subgraph CLIENTS["TẦNG ỨNG DỤNG & QUẢN TRỊ  •  Clients & Operations"]
+    direction LR
+    PROD["Producer Apps\nacks=all • idempotent"]
+    CONS["Consumer Groups\nmanual commit"]
+    UI["Kafbat Kafka UI v1.5.1\n192.168.1.30:8082"]
   end
 
-  subgraph BRK["Tầng dữ liệu — Dedicated Brokers (tối thiểu 3 máy, mở rộng N máy)"]
-    B1["Broker 101 (ID: 101)<br/>192.168.1.21:9092"]
-    B2["Broker 102 (ID: 102)<br/>192.168.1.22:9092"]
-    B3["Broker 103 (ID: 103)<br/>192.168.1.23:9092"]
-    B4["Broker 104+ (mở rộng nóng)<br/>192.168.1.24:9092"]
+  subgraph DATA["TẦNG DỮ LIỆU  •  Dedicated Brokers (TCP :9092 • RF=3, min.ISR=2)"]
+    direction LR
+    B1["Broker 101\nID: 101 • 192.168.1.21:9092"]
+    B2["Broker 102\nID: 102 • 192.168.1.22:9092"]
+    B3["Broker 103\nID: 103 • 192.168.1.23:9092"]
+    B4["Broker 104+ (Scale Out)\nID: 104+ • 192.168.1.24:9092"]
+    B1 <-->|"Replication"| B2
+    B2 <-->|"Replication"| B3
+    B3 -.->|"Rebalance"| B4
   end
 
-  UI["Kafbat Kafka UI<br/>(1 máy quản trị :8082)"]
-  APP["Producer / Consumer<br/>(ứng dụng trong LAN)"]
+  subgraph CTRL["TẦNG ĐIỀU PHỐI  •  Dedicated KRaft Controllers (TCP :9093 • Quorum 3 Node)"]
+    direction LR
+    C1["Controller 1 (Voter)\nID: 1 • 192.168.1.11:9093"]
+    C2["Controller 2 (Voter)\nID: 2 • 192.168.1.12:9093"]
+    C3["Controller 3 (Voter)\nID: 3 • 192.168.1.13:9093"]
+    C1 <-->|"Raft Quorum"| C2
+    C2 <-->|"Raft Quorum"| C3
+    C1 <-->|"Raft Quorum"| C3
+  end
 
-  BRK -->|Metadata Quorum :9093| CTRL
-  UI -->|Bootstrap :9092| BRK
-  APP -->|Bootstrap :9092| BRK
+  PROD ==>|"Produce :9092"| DATA
+  CONS ==>|"Consume :9092"| DATA
+  UI -->|"Bootstrap :9092"| DATA
+  DATA -->|"Metadata & Heartbeat :9093"| CTRL
+
+  classDef clientNode fill:#1e293b,stroke:#64748b,stroke-width:1.5px,color:#f8fafc
+  classDef uiNode fill:#3b0764,stroke:#a855f7,stroke-width:1.5px,color:#faf5ff
+  classDef brokerNode fill:#0f2942,stroke:#38bdf8,stroke-width:1.8px,color:#f0f9ff
+  classDef scaleNode fill:#0f2942,stroke:#38bdf8,stroke-width:1.5px,stroke-dasharray: 5 4,color:#bae6fd
+  classDef ctrlNode fill:#052e16,stroke:#22c55e,stroke-width:1.8px,color:#f0fdf4
+
+  class PROD,CONS clientNode
+  class UI uiNode
+  class B1,B2,B3 brokerNode
+  class B4 scaleNode
+  class C1,C2,C3 ctrlNode
+
+  style CLIENTS fill:transparent,stroke:#64748b,stroke-width:1.5px,stroke-dasharray: 4 3,color:#94a3b8
+  style DATA fill:transparent,stroke:#0284c7,stroke-width:1.8px,color:#38bdf8
+  style CTRL fill:transparent,stroke:#16a34a,stroke-width:1.8px,color:#4ade80
 ```
+
+> **Luồng kết nối chuẩn:** Ứng dụng & Kafka UI **chỉ kết nối Broker (`:9092`)** — không kết nối trực tiếp tới Controller (`:9093`). Cổng `:9093` chỉ mở nội bộ giữa các máy Controller và Broker để đồng bộ KRaft metadata.
 
 ### Quy ước IP mẫu & Node ID (tránh trùng khi mở rộng)
 
